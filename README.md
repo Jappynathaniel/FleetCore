@@ -3,7 +3,41 @@
 [![CI](https://github.com/Jappynathaniel/FleetCore/actions/workflows/ci.yml/badge.svg)](https://github.com/Jappynathaniel/FleetCore/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+FleetCore is an open-source, self-hosted telemetry product for small vehicle
+fleets: operators onboard devices, watch a live map, replay offline outboxes,
+and verify every write with a database receipt. The 60-second demo is: start
+Compose, claim the console, choose **Add simulator**, watch the vehicle move,
+restart the stack, and replay its history. The console intentionally uses
+dependency-free browser JavaScript so the product can be deployed as one
+small image; the read API is also suitable for a React client.
+
 A van goes offline, records its route, and reconnects hours later. FleetCore lets it upload those observations over HTTP or MQTT, safely resend a batch if the reply disappears, and query the route in observation order. Each device keeps a durable **outbox** in SQLite. It deletes a batch only after FleetCore returns a **receipt** confirming the PostgreSQL commit.
+
+## Run the product preview
+
+Start a fresh, local instance with Docker Compose v2 and BuildKit.
+
+```sh
+docker compose -f compose.product.yaml up -d --build --wait
+docker compose -f compose.product.yaml exec api fleetcore-admin setup-code
+```
+
+Open [localhost:8080](http://localhost:8080) and enter the setup code within 15 minutes. Create your organization and owner account, then register a device to receive its HTTP bearer token. Copy the token before leaving the page and use it with the existing [telemetry batch API](#run-and-inspect-the-demo). The preview generates a database password and stores the database and secrets in named volumes. `docker compose -f compose.product.yaml down` keeps those volumes. If port 8080 is already in use, set `FLEETCORE_HTTP_PORT` and open the console on that port.
+
+Choose **Add simulator** to send a moving vehicle's telemetry over MQTT, then select the device to view its position and history. Register your own devices and issue HTTP or MQTT credentials from the same console. The [product guide](docs/product.md) covers device payloads, credential recovery, storage, and the release checks.
+
+For local operations metrics, start the provisioned Prometheus and Grafana
+dashboard alongside the product: `docker compose -f compose.product.yaml -f
+compose.observability.yaml up -d --wait`. Grafana is available on
+`http://localhost:3000`; the default local password is documented in the
+Compose file. Run [the operator health check](docs/operations-healthcheck.md)
+from cron in a deployed environment.
+
+The acceptance suite and raw benchmark logs are checked into
+[`runs/product`](runs/product) for this validation snapshot. Browser visual
+layout capture is a known gap in the headless validation environment; use the
+included acceptance and manual preview steps to verify the console on the
+target browser before a production rollout.
 
 **Try the outage demo** from the repository root with Docker Compose v2, BuildKit and a POSIX shell (WSL on Windows).
 

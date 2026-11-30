@@ -207,18 +207,23 @@ async fn generate(
                 })
                 .collect(),
         };
-        let payload = serde_json::to_string(&batch)?;
-        ensure!(
-            payload.len() <= MAX_BODY,
-            "encoded batch exceeds the service limit"
-        );
-        sqlx::query("INSERT INTO outbox (device, batch_id, payload) VALUES (?, ?, ?)")
-            .bind(device)
-            .bind(batch.batch_id.to_string())
-            .bind(payload)
-            .execute(db)
-            .await?;
+        queue_batch(db, device, &batch).await?;
     }
+    Ok(())
+}
+
+async fn queue_batch(db: &SqlitePool, device: &str, batch: &Batch) -> anyhow::Result<()> {
+    let payload = serde_json::to_string(batch)?;
+    ensure!(
+        payload.len() <= MAX_BODY,
+        "encoded batch exceeds the service limit"
+    );
+    sqlx::query("INSERT INTO outbox (device, batch_id, payload) VALUES (?, ?, ?)")
+        .bind(device)
+        .bind(batch.batch_id.to_string())
+        .bind(payload)
+        .execute(db)
+        .await?;
     Ok(())
 }
 
@@ -278,7 +283,19 @@ async fn drive(db: &SqlitePool, config: &Config, via: Via) -> anyhow::Result<()>
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             interval.tick().await;
-            generate(db, &config.device, 1, 1, now_ms()).await?;
+            let time = now_ms();
+            let angle = (time % 600_000) as f64 / 600_000.0 * std::f64::consts::TAU;
+            let batch = Batch {
+                batch_id: Uuid::new_v4(),
+                events: vec![Event {
+                    event_id: Uuid::new_v4(),
+                    observed_at_ms: time,
+                    latitude_e6: 12_971_599 + (angle.sin() * 8_000.0) as i32,
+                    longitude_e6: 77_594_566 + (angle.cos() * 8_000.0) as i32,
+                    speed_cm_s: 900,
+                }],
+            };
+            queue_batch(db, &config.device, &batch).await?;
         }
         #[allow(unreachable_code)]
         Ok::<(), anyhow::Error>(())

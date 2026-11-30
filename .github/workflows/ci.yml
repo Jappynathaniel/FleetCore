@@ -35,7 +35,9 @@ jobs:
         run: cargo test --locked --all-targets --all-features && cargo test --locked --doc
       - name: Check reproduction script syntax
         run: |
-          for script in scripts/*.sh; do sh -n "$script"; done
+          for script in scripts/*.sh; do
+            if [ "$(basename "$script")" = healthcheck.sh ]; then bash -n "$script"; else sh -n "$script"; fi
+          done
           python3 -m py_compile scripts/*.py
 
   acceptance:
@@ -49,3 +51,12 @@ jobs:
           persist-credentials: false
       - name: Build once and verify four disposable configurations
         run: sh scripts/ci_acceptance.sh
+      - name: Verify the product setup and registered-device replay
+        env:
+          COMPOSE_PROJECT_NAME: fleetcore-ci-product
+          FLEETCORE_HTTP_PORT: 18083
+          FLEETCORE_MQTT_PORT: 18884
+        run: |
+          trap 'docker compose -f compose.product.yaml logs --no-color; docker compose -f compose.product.yaml down --volumes' EXIT
+          docker compose -f compose.product.yaml up -d --build --wait
+          python3 scripts/product_acceptance.py

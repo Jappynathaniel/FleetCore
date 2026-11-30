@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f2f4f0">
+  <title>FleetCore</title>
+  <link rel="stylesheet" href="/console.css">
+  <script src="/console.js" type="module"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="FleetCore home"><span class="mark" aria-hidden="true">F</span>FleetCore</a>
+    <button id="sign-out" class="secondary" type="button" hidden>Sign out</button>
+  </header>
+  <main>
+    <p id="notice" class="notice" role="alert" hidden></p>
+    <section id="loading" class="card"><p role="status">Checking installation…</p></section>
+    <section id="setup" class="card" hidden>
+      <h1>Set up FleetCore</h1>
+      <p>Create your organization and its first owner account.</p>
+      <form id="setup-form">
+        <label>Setup code <input name="code" required autocomplete="off" spellcheck="false"></label>
+        <div class="hint">Run <code>docker compose -f compose.product.yaml exec api fleetcore-admin setup-code</code> on the host to get a code.</div>
+        <label>Organization ID <input name="organization" required maxlength="64" pattern="[a-z0-9\-]+" placeholder="north-fleet" spellcheck="false"></label>
+        <label>Username <input name="username" required minlength="3" maxlength="64" autocomplete="username" spellcheck="false"></label>
+        <label>Password <input type="password" name="password" required minlength="12" maxlength="256" autocomplete="new-password"></label>
+        <button type="submit">Create organization</button>
+      </form>
+    </section>
+    <section id="login" class="card" hidden>
+      <h1>Sign in</h1>
+      <p>Use your FleetCore owner account.</p>
+      <form id="login-form">
+        <label>Username <input name="username" required autocomplete="username" spellcheck="false"></label>
+        <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
+        <button type="submit">Sign in</button>
+      </form>
+    </section>
+    <section id="fleet" class="card" hidden>
+      <h1 id="organization">Fleet</h1>
+      <p id="owner"></p>
+      <div class="map-header">
+        <h2>Fleet map</h2>
+        <p id="vehicle-count">0 devices</p>
+      </div>
+      <p id="live-status" class="hint" role="status">Connecting live updates…</p>
+      <div class="map-frame">
+        <canvas id="map" role="img" aria-label="Live positions of reporting fleet devices"></canvas>
+        <p id="map-attribution" class="hint">Made with Natural Earth</p>
+      </div>
+      <div class="map-actions">
+        <button id="add-simulation" type="button">Add simulator</button>
+        <button id="zoom-fleet" class="secondary" type="button" disabled>Zoom to fleet</button>
+        <button id="zoom-world" class="secondary" type="button">World view</button>
+      </div>
+      <label class="vehicle-select">Device <select id="vehicle-select"><option value="">Select a device</option></select></label>
+      <div class="map-actions">
+        <button id="start-simulation" type="button" disabled>Start simulator</button>
+        <button id="stop-simulation" class="secondary" type="button" disabled>Stop simulator</button>
+      </div>
+      <p id="simulation-status" role="status" class="hint">Add a simulator to see a vehicle move on the map.</p>
+      <section id="vehicle-detail" hidden>
+        <h2>Telemetry history</h2>
+        <p id="vehicle-position"></p>
+        <ol id="vehicle-history"></ol>
+        <button id="more-history" class="secondary" type="button" hidden>Load older events</button>
+      </section>
+      <h2>Register a device</h2>
+      <p>Register a vehicle or simulator to connect over HTTP or MQTT.</p>
+      <form id="device-form">
+        <label>Device ID <input name="id" required maxlength="64" pattern="[a-z0-9\-]+" placeholder="van-01" spellcheck="false"></label>
+        <button type="submit">Register device</button>
+      </form>
+      <section id="credential" class="credential" aria-live="polite" hidden>
+        <h2>Device registered</h2>
+        <p>Save this credential. FleetCore displays it once.</p>
+        <label>HTTP bearer token <input id="device-token" readonly></label>
+        <p class="hint">Publish JSON batches to <code>/v1/telemetry/batches</code>.</p>
+      </section>
+      <h2>Connect over MQTT</h2>
+      <form id="http-form">
+        <label>Device ID <input name="id" required maxlength="64" autocomplete="off" spellcheck="false"></label>
+        <button class="secondary" type="submit">Replace HTTP token</button>
+      </form>
+      <p>Issue or replace the MQTT password for a registered device.</p>
+      <form id="mqtt-form">
+        <label>Device ID <input name="id" required maxlength="64" autocomplete="off" spellcheck="false"></label>
+        <button type="submit">Issue MQTT password</button>
+      </form>
+      <section id="mqtt-credential" class="credential" aria-live="polite" hidden>
+        <h2>MQTT credentials</h2>
+        <p>Save the password before leaving this page.</p>
+        <label>Username <input id="mqtt-username" readonly></label>
+        <label>Password <input id="mqtt-password" readonly></label>
+        <label>Publish topic <input id="mqtt-telemetry" readonly></label>
+        <label>Receipt topic <input id="mqtt-receipts" readonly></label>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

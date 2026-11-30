@@ -7,6 +7,7 @@ use sqlx::{
     PgPool, Postgres, Transaction,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
+use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::protocol::Event;
@@ -30,6 +31,7 @@ pub struct Device {
 pub struct Store {
     pub pool: PgPool,
     mode: WriteMode,
+    updates: Option<broadcast::Sender<String>>,
 }
 
 #[derive(Debug)]
@@ -53,7 +55,19 @@ impl From<sqlx::Error> for WriteError {
 
 impl Store {
     pub async fn open(url: &str, mode: WriteMode, connections: u32) -> anyhow::Result<Self> {
-        let options = PgConnectOptions::from_str(url)?;
+        Self::open_with_password(url, None, mode, connections).await
+    }
+
+    pub async fn open_with_password(
+        url: &str,
+        password: Option<&str>,
+        mode: WriteMode,
+        connections: u32,
+    ) -> anyhow::Result<Self> {
+        let mut options = PgConnectOptions::from_str(url)?;
+        if let Some(password) = password {
+            options = options.password(password.trim());
+        }
         let pool = PgPoolOptions::new()
             .max_connections(connections)
             .acquire_timeout(Duration::from_secs(3))
@@ -76,7 +90,17 @@ impl Store {
             .connect_with(options)
             .await?;
         sqlx::migrate!().run(&pool).await?;
-        Ok(Self { pool, mode })
+        Ok(Self {
+            pool,
+            mode,
+            updates: None,
+        })
+    }
+
+    pub fn enable_updates(&mut self) -> broadcast::Sender<String> {
+        let (updates, _) = broadcast::channel(256);
+        self.updates = Some(updates.clone());
+        updates
     }
 
     pub async fn seed_demo(&self) -> Result<(), sqlx::Error> {
@@ -186,10 +210,16 @@ impl Store {
         let database_time = started.elapsed();
         let commit_started = Instant::now();
         tx.commit().await?;
+        let commit_time = commit_started.elapsed();
+        if inserted > 0
+            && let Some(updates) = &self.updates
+        {
+            let _ = updates.send(device.tenant_id.clone());
+        }
         Ok(WriteResult {
             inserted: inserted as usize,
             database_time,
-            commit_time: commit_started.elapsed(),
+            commit_time,
         })
     }
 }

@@ -24,7 +24,7 @@ use crate::{
     admission::{AdmissionContext, TenantAdmissionLayer, bearer, retry_response as retry},
     protocol::{Event as TelemetryEvent, MAX_BODY, Outcome},
     service::{App, Identity, Ingestion, Reply},
-    store::Device,
+    store::{Device, Store},
 };
 
 pub fn router(app: App) -> Router {
@@ -121,13 +121,13 @@ async fn latest(
 }
 
 #[derive(Deserialize)]
-struct HistoryQuery {
+pub(crate) struct HistoryQuery {
     cursor: Option<String>,
     limit: Option<i64>,
 }
 
 #[derive(Serialize)]
-struct History {
+pub(crate) struct History {
     events: Vec<TelemetryEvent>,
     next_cursor: Option<String>,
 }
@@ -144,6 +144,14 @@ async fn history(
     Query(query): Query<HistoryQuery>,
 ) -> Result<Json<History>, StatusCode> {
     let device = read_identity(&app, &headers, &id).await?;
+    history_page(&app.store, &device, query).await
+}
+
+pub(crate) async fn history_page(
+    store: &Store,
+    device: &Device,
+    query: HistoryQuery,
+) -> Result<Json<History>, StatusCode> {
     let limit = query.limit.unwrap_or(100);
     if !(1..=500).contains(&limit) {
         return Err(StatusCode::BAD_REQUEST);
@@ -152,9 +160,8 @@ async fn history(
         Some(cursor) => Some(parse_cursor(&cursor).ok_or(StatusCode::BAD_REQUEST)?),
         None => None,
     };
-    let mut events = app
-        .store
-        .page(&device, cursor, limit + 1)
+    let mut events = store
+        .page(device, cursor, limit + 1)
         .await
         .map_err(query_error)?;
     let next_cursor = if events.len() > limit as usize {

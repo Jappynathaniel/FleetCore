@@ -2,4 +2,11 @@
 /.env
 *.sqlite*
 /runs/
+/dist/
+*.dump
+*.backup
+*.bak
+*.tar
+*.tar.gz
+*.tgz
 __pycache__/

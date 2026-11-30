@@ -1,5 +1,6 @@
 use std::{
     net::SocketAddr,
+    path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
@@ -8,7 +9,9 @@ use anyhow::{Context, ensure};
 use clap::Parser;
 use fleetcore::{
     admission::Admission,
+    broker_admin::BrokerAdmin,
     metrics::Metrics,
+    product,
     service::{App, Ingestion},
     store::{Store, WriteMode},
     transport::{mqtt_options, router, run_mqtt},
@@ -20,6 +23,10 @@ use tokio_util::sync::CancellationToken;
 struct Config {
     #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
     database_url: String,
+    #[arg(long, env = "DATABASE_PASSWORD_FILE")]
+    database_password_file: Option<PathBuf>,
+    #[arg(long, env = "CONSOLE_ORIGIN")]
+    console_origin: Option<String>,
     #[arg(long, env = "HTTP_BIND", default_value = "0.0.0.0:8080")]
     listen: SocketAddr,
     #[arg(long, env = "INGEST_MODE", value_enum, default_value = "unnest")]
@@ -38,6 +45,10 @@ struct Config {
     mqtt_username: String,
     #[arg(long, env = "MQTT_PASSWORD", hide_env_values = true)]
     mqtt_password: Option<String>,
+    #[arg(long, env = "MQTT_PASSWORD_FILE", conflicts_with = "mqtt_password")]
+    mqtt_password_file: Option<PathBuf>,
+    #[arg(long, env = "MQTT_ADMIN_PASSWORD_FILE", requires = "mqtt_host")]
+    mqtt_admin_password_file: Option<PathBuf>,
     #[arg(long, env = "SEED_DEMO", default_value_t = false)]
     seed_demo: bool,
     #[arg(long, env = "TENANT_ADMISSION", default_value_t = false)]
@@ -73,7 +84,21 @@ async fn main() -> anyhow::Result<()> {
             && config.body_timeout_seconds > 0,
         "invalid admission or body timeout configuration"
     );
-    let store = Store::open(&config.database_url, config.mode, config.connections).await?;
+    let password = config
+        .database_password_file
+        .map(std::fs::read_to_string)
+        .transpose()?;
+    let mut store = Store::open_with_password(
+        &config.database_url,
+        password.as_deref(),
+        config.mode,
+        config.connections,
+    )
+    .await?;
+    let updates = config
+        .console_origin
+        .as_ref()
+        .map(|_| store.enable_updates());
     if config.seed_demo {
         store.seed_demo().await?;
     }
@@ -95,9 +120,20 @@ async fn main() -> anyhow::Result<()> {
     );
     let mqtt_stop = CancellationToken::new();
     let mqtt_ready = Arc::new(AtomicBool::new(config.mqtt_host.is_none()));
+    let file_password = config
+        .mqtt_password_file
+        .map(std::fs::read_to_string)
+        .transpose()?;
+    let broker_admin = config
+        .mqtt_admin_password_file
+        .map(std::fs::read_to_string)
+        .transpose()?
+        .zip(config.mqtt_host.clone())
+        .map(|(password, host)| BrokerAdmin::new(host, config.mqtt_port, password));
     let mqtt_task = if let Some(host) = config.mqtt_host {
-        let password = config
-            .mqtt_password
+        let password = file_password
+            .map(|value| value.trim().to_owned())
+            .or(config.mqtt_password)
             .context("MQTT_PASSWORD is required when MQTT_HOST is set")?;
         let options = mqtt_options(
             "fleetcore-service".into(),
@@ -125,9 +161,20 @@ async fn main() -> anyhow::Result<()> {
         mqtt_ready,
         body_timeout: Duration::from_secs(config.body_timeout_seconds),
     };
+    let console_store = app.store.clone();
+    let mut routes = router(app);
+    if let Some((origin, updates)) = config.console_origin.zip(updates) {
+        routes = routes.merge(product::router(
+            console_store,
+            origin,
+            broker_admin,
+            updates,
+            ingestion.stopping.clone(),
+        )?);
+    }
     let stop = ingestion.stopping.clone();
     let mut http = tokio::spawn(async move {
-        axum::serve(listener, router(app))
+        axum::serve(listener, routes)
             .with_graceful_shutdown(stop.cancelled_owned())
             .await
     });

@@ -1,0 +1,106 @@
+name: fleetcore-product
+
+services:
+  secrets:
+    image: postgres:17.12-bookworm
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for path in /secrets/database /mqtt-secrets/admin /mqtt-secrets/service; do
+          if [ ! -s "$$path" ]; then
+            umask 077
+            value=$$(mktemp "$$path.XXXXXX")
+            od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$$value"
+            test "$$(wc -c < "$$value")" -eq 64
+            chmod 0444 "$$value"
+            mv "$$value" "$$path"
+          fi
+        done
+    volumes:
+      - secrets:/secrets
+      - mqtt-secrets:/mqtt-secrets
+
+  db:
+    image: postgres:17.12-bookworm
+    environment:
+      POSTGRES_USER: fleetcore
+      POSTGRES_DB: fleetcore
+      POSTGRES_PASSWORD_FILE: /secrets/database
+    volumes:
+      - database:/var/lib/postgresql/data
+      - secrets:/secrets:ro
+    depends_on:
+      secrets:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "fleetcore", "-d", "fleetcore"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    image: fleetcore-product:local
+    build: .
+    init: true
+    environment:
+      DATABASE_URL: postgres://fleetcore@db/fleetcore
+      DATABASE_PASSWORD_FILE: /secrets/database
+      MQTT_HOST: broker
+      MQTT_PASSWORD_FILE: /mqtt-secrets/service
+      MQTT_ADMIN_PASSWORD_FILE: /mqtt-secrets/admin
+      CONSOLE_ORIGIN: http://localhost:${FLEETCORE_HTTP_PORT:-8080}
+    volumes:
+      - secrets:/secrets:ro
+      - mqtt-secrets:/mqtt-secrets:ro
+      - simulator-state:/state
+    depends_on:
+      db:
+        condition: service_healthy
+      broker:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${FLEETCORE_HTTP_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health/ready"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    stop_grace_period: 30s
+
+  broker:
+    image: eclipse-mosquitto:2.0.22
+    entrypoint: ["/bin/sh", "/fleetcore/product-broker.sh"]
+    volumes:
+      - broker:/mosquitto/data
+      - mqtt-secrets:/mqtt-secrets:ro
+      - ./deploy/product-broker.sh:/fleetcore/product-broker.sh:ro
+      - ./deploy/product-mosquitto.conf:/fleetcore/product-mosquitto.conf:ro
+    depends_on:
+      secrets:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${FLEETCORE_MQTT_PORT:-1883}:1883"
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /mosquitto/data/fleetcore-initialized && mosquitto_pub -h 127.0.0.1 -u fleetcore-health -P \"$$(cat /mqtt-secrets/service)\" -t fleetcore/health -q 1 -n"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  simulator:
+    image: fleetcore-product:local
+    profiles: ["tools"]
+    entrypoint: ["simulator"]
+    environment:
+      MQTT_HOST: broker
+      SERVICE_URL: http://api:8080
+      OUTBOX_URL: sqlite:///state/outbox.sqlite
+    volumes:
+      - outbox:/state
+
+volumes:
+  database:
+  secrets:
+  broker:
+  mqtt-secrets:
+  outbox:
+  simulator-state:
