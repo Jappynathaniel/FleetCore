@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+# Git Bash on Windows rewrites container paths such as /mqtt-secrets; harmless elsewhere.
+export MSYS_NO_PATHCONV=1
 COMPOSE_FILE="${COMPOSE_FILE:-compose.product.yaml}"
 COMPOSE=(docker compose -f "$COMPOSE_FILE")
 STATE_DIR="${HEALTHCHECK_STATE_DIR:-runs/healthcheck}"
@@ -16,8 +18,9 @@ if curl --fail --silent --show-error --max-time 5 "${FLEETCORE_HEALTH_URL:-http:
 
 disk_available="$(df -P . | awk 'NR==2 {gsub("%", "", $5); print 100-$5}')"
 if [ "${disk_available:-0}" -ge "$MIN_DISK_PERCENT" ]; then pass "disk space (${disk_available}% available)"; else fail "disk space (${disk_available}% available, need ${MIN_DISK_PERCENT}%)"; fi
-if [ -r /proc/meminfo ]; then
-  mem_available="$(awk '/MemAvailable:/ {print int($2/1024)}' /proc/meminfo)"
+mem_available=""
+if [ -r /proc/meminfo ]; then mem_available="$(awk '/MemAvailable:/ {print int($2/1024)}' /proc/meminfo)"; fi
+if [[ "$mem_available" =~ ^[0-9]+$ ]]; then
   if [ "$mem_available" -gt 128 ]; then pass "memory (${mem_available} MiB available)"; else fail "memory (${mem_available} MiB available)"; fi
 else pass "memory (host metrics unavailable)"; fi
 if [ -r /proc/loadavg ]; then
